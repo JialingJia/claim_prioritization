@@ -9,7 +9,7 @@ from sentence_transformers import SentenceTransformer, util
 from st_aggrid import AgGrid
 from st_aggrid.grid_options_builder import GridOptionsBuilder
 from st_aggrid.shared import GridUpdateMode, JsCode, DataReturnMode
-from prompt_template import Template, GPT
+from prompt_template import Template, GPT, require_api_key
 import datetime
 import json
 
@@ -153,6 +153,7 @@ df = init_data
 
 # UI
 st.subheader('Create and add new criterion')
+require_api_key()
 
 # Check if we need to resume processing
 has_processing_state = load_processing_state()

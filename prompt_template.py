@@ -4,9 +4,22 @@ import os
 from openai import OpenAI
 import json
 
-# Set up the OpenAI API key
-os.environ['OPENAI_API_KEY'] = st.secrets['OPENAI_API_KEY']
-client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])
+def get_api_key():
+    # Streamlit secrets first, then the environment; None if neither is set
+    try:
+        return st.secrets['OPENAI_API_KEY']
+    except (KeyError, FileNotFoundError):
+        return os.environ.get('OPENAI_API_KEY')
+
+@st.cache_resource()
+def get_client():
+    return OpenAI(api_key=get_api_key())
+
+def require_api_key():
+    # Stop with a readable message instead of failing on every GPT call
+    if not get_api_key():
+        st.error('Custom criteria are unavailable: no OpenAI API key is configured for this site.')
+        st.stop()
 
 class Template:
     def __init__ (self, facet, input, description, example):
@@ -50,7 +63,7 @@ class GPT:
         self.prompt = prompt
 
     def generate_1(self):
-        response = client.chat.completions.create(
+        response = get_client().chat.completions.create(
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": "You are a helpful assistant that responds with only 'yes' or 'no'."},

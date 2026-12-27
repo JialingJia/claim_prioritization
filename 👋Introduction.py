@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 import plotly.figure_factory as ff
 import datetime
-from prompt_template import Template, GPT
+from prompt_template import Template, GPT, get_api_key
 
 # Set page configuration
 st.set_page_config(layout="wide", page_title="Claim Prioritization Prototype")
@@ -212,7 +212,9 @@ with col1:
         placeholder='e.g., Claims that are propaganda usually call people to action or use emotional language to persuade.'
     )
     
-    test_submitted = st.button('Process with AI')
+    test_submitted = st.button('Process with AI', disabled=not get_api_key())
+    if not get_api_key():
+        st.caption('Unavailable: no OpenAI API key is configured for this site.')
     
     if test_submitted:
         if test_prompt:

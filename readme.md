@@ -26,7 +26,22 @@ pip install -r requirements.txt
 streamlit run 👋Introduction.py
 ```
 
-Make sure to create an .env and store your API key
+To use custom criteria, store your OpenAI API key in `.streamlit/secrets.toml` (git-ignored). Everything else works without a key.
+
+```toml
+OPENAI_API_KEY = "your-key"
+```
+
+## Deploying the live site
+
+The app runs on [Streamlit Community Cloud](https://share.streamlit.io):
+
+1. Sign in with GitHub and choose **Create app**.
+2. Select this repository, the `main` branch, and `👋Introduction.py` as the main file.
+3. Under **Advanced settings**, choose Python 3.12. To enable custom criteria, paste the `OPENAI_API_KEY` line above into **Secrets**.
+4. Choose **Deploy**. Later pushes to `main` redeploy the site automatically.
+
+Each custom criterion sends about 520 requests to OpenAI on your key, and anyone with the link can create one. Use a dedicated key with a low spending limit.
 
 ## Features
 
