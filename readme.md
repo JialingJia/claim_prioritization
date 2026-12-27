@@ -4,7 +4,7 @@ A tool for fact-checkers and journalists to efficiently identify and prioritize 
 
 To appear at CSCW2025: Liu, H., Gwizdka, J., & Lease, M. (2024). Exploring multidimensional checkworthiness: Designing AI-assisted claim prioritization for human fact-checkers. In arXiv [cs.HC]. arXiv. http://arxiv.org/abs/2412.08185
 
-![Claim Selection Tool](claim_prioritization_UI.jpg)
+![Claim Prioritization Tool](claim_prioritization_UI.jpg)
 
 ## Overview
 
@@ -16,7 +16,7 @@ The prototype uses three AI models to analyze, rank, and filter hundreds or thou
 
 ```bash
 # Set up environment
-conda create -n checkworthiness python=3.9
+conda create -n checkworthiness python=3.12
 conda activate checkworthiness
 
 # Install dependencies
@@ -26,10 +26,17 @@ pip install -r requirements.txt
 streamlit run 👋Introduction.py
 ```
 
-To use custom criteria, store your OpenAI API key in `.streamlit/secrets.toml` (git-ignored). Everything else works without a key.
+To use custom criteria, store your key for TACC's LiteLLM service in `.streamlit/secrets.toml` (git-ignored). Everything else works without a key.
 
 ```toml
-OPENAI_API_KEY = "your-key"
+LITELLM_API_KEY = "your-key"
+```
+
+Two optional lines change the defaults. The model must return token probabilities (`logprobs`), and scores from different models are not comparable.
+
+```toml
+LITELLM_MODEL = "DeepSeek-V3.2"
+LITELLM_BASE_URL = "https://ai.tejas.tacc.utexas.edu/v1"
 ```
 
 ## Deploying the live site
@@ -38,10 +45,10 @@ The app runs on [Streamlit Community Cloud](https://share.streamlit.io):
 
 1. Sign in with GitHub and choose **Create app**.
 2. Select this repository, the `main` branch, and `👋Introduction.py` as the main file.
-3. Under **Advanced settings**, choose Python 3.12. To enable custom criteria, paste the `OPENAI_API_KEY` line above into **Secrets**.
+3. Under **Advanced settings**, choose Python 3.12. To enable custom criteria, paste the `LITELLM_API_KEY` line above into **Secrets**.
 4. Choose **Deploy**. Later pushes to `main` redeploy the site automatically.
 
-Each custom criterion sends about 520 requests to OpenAI on your key, and anyone with the link can create one. Use a dedicated key with a low spending limit.
+Each custom criterion sends about 520 requests to TACC on your key, and anyone with the link can create one. Check that your TACC allocation allows a public site.
 
 ## Features
 
@@ -66,7 +73,7 @@ Filter claims based on specific criteria to focus on the most relevant content.
 Create your own personalized criteria beyond the default options using natural language descriptions.
 
 - Define new criteria in plain language (e.g., "propaganda," "urgent," "difficult to check")
-- Leverage GPT to analyze all claims against your custom criteria
+- Use an AI model to analyze all claims against your custom criteria
 - Add your custom criteria to the ranking and filtering system
 
 #### 4. Claim Selection and Export

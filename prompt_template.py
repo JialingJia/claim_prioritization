@@ -1,24 +1,37 @@
-import numpy as np
-import streamlit as st
+import math
 import os
+import streamlit as st
 from openai import OpenAI
-import json
+
+# TACC's LiteLLM service. Any OpenAI-compatible service works if it returns token probabilities.
+DEFAULT_BASE_URL = 'https://ai.tejas.tacc.utexas.edu/v1'
+DEFAULT_MODEL = 'DeepSeek-V3.2'
+
+def get_setting(name, default=None):
+    # Streamlit secrets first, then the environment
+    try:
+        return st.secrets[name]
+    except (KeyError, FileNotFoundError):
+        return os.environ.get(name, default)
 
 def get_api_key():
-    # Streamlit secrets first, then the environment; None if neither is set
-    try:
-        return st.secrets['OPENAI_API_KEY']
-    except (KeyError, FileNotFoundError):
-        return os.environ.get('OPENAI_API_KEY')
+    return get_setting('LITELLM_API_KEY')
+
+def get_model():
+    return get_setting('LITELLM_MODEL', DEFAULT_MODEL)
 
 @st.cache_resource()
+def make_client(api_key, base_url):
+    # failed requests are retried 4 times with increasing waits
+    return OpenAI(api_key=api_key, base_url=base_url, max_retries=4, timeout=30)
+
 def get_client():
-    return OpenAI(api_key=get_api_key())
+    return make_client(get_api_key(), get_setting('LITELLM_BASE_URL', DEFAULT_BASE_URL))
 
 def require_api_key():
-    # Stop with a readable message instead of failing on every GPT call
+    # Stop with a readable message instead of failing on every request
     if not get_api_key():
-        st.error('Custom criteria are unavailable: no OpenAI API key is configured for this site.')
+        st.error('Custom criteria are unavailable: no TACC API key (LITELLM_API_KEY) is configured for this site.')
         st.stop()
 
 class Template:
@@ -58,54 +71,34 @@ class Template:
         prompt = user_defined_instruct + context + intro + output
         return prompt 
     
-class GPT:
-    def __init__(self, prompt):
-        self.prompt = prompt
+def yes_probability(client, model, prompt):
+    """Return the probability (0-1) that the model answers "yes" to the prompt.
 
-    def generate_1(self):
-        response = get_client().chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": "You are a helpful assistant that responds with only 'yes' or 'no'."},
-                {"role": "user", "content": self.prompt}
-            ],
-            max_tokens=10,
-            temperature=0,
-            logprobs=True,
-            top_logprobs=5
-        )
-        
-        # Extract token logprobs from the response
-        logprobs = response.choices[0].logprobs.content[0].top_logprobs
-        
-        yes_prob = 0
-        no_prob = 0
-        
-        # Search for 'yes' and 'no' tokens in the logprobs
-        for item in logprobs:
-            if item.token.strip().lower() == 'yes':
-                yes_prob = np.exp(item.logprob)
-            elif item.token.strip().lower() == 'no':
-                no_prob = np.exp(item.logprob)
-        
-        # If neither 'yes' nor 'no' is in top tokens, check completion text
-        if yes_prob == 0 and no_prob == 0:
-            completion_text = response.choices[0].message.content.strip().lower()
-            if completion_text == 'yes':
-                yes_prob = 0.99
-                no_prob = 0.01
-            elif completion_text == 'no':
-                yes_prob = 0.01
-                no_prob = 0.99
-            else:
-                # Fallback if neither yes nor no is detected
-                yes_prob = 0.5
-                no_prob = 0.5
-        
-        yes_prob_normalized = round(yes_prob/(no_prob+yes_prob), 3)
-        
-        return [1, yes_prob_normalized]
-        
-    def generate_2(self):
-        # This is now just an alias for generate_1 to maintain compatibility
-        return self.generate_1()
+    Raises an error if the model gives no usable answer, so that a missing score is never made up.
+    """
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant that responds with only 'yes' or 'no'."},
+            {"role": "user", "content": prompt}
+        ],
+        max_tokens=10,
+        temperature=0,
+        logprobs=True,
+        top_logprobs=5
+    )
+    logprobs = response.choices[0].logprobs
+    if not logprobs or not logprobs.content:
+        raise ValueError(f'{model} returned no token probabilities')
+
+    # "yes", "Yes" and " yes" are separate tokens, so add up all spellings of each answer
+    yes_prob = no_prob = 0
+    for item in logprobs.content[0].top_logprobs:
+        answer = item.token.strip().lower()
+        if answer == 'yes':
+            yes_prob += math.exp(item.logprob)
+        elif answer == 'no':
+            no_prob += math.exp(item.logprob)
+    if yes_prob + no_prob == 0:
+        raise ValueError(f'{model} did not answer yes or no')
+    return round(yes_prob / (yes_prob + no_prob), 3)

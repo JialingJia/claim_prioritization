@@ -6,16 +6,17 @@ import time
 import random
 import joblib
 from sentence_transformers import SentenceTransformer, util
-from st_aggrid import AgGrid
-from st_aggrid.grid_options_builder import GridOptionsBuilder
-from st_aggrid.shared import GridUpdateMode, JsCode, DataReturnMode
-from prompt_template import Template, GPT, require_api_key
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from openai import AuthenticationError, NotFoundError, PermissionDeniedError
+from prompt_template import Template, get_client, get_model, require_api_key, yes_probability
 import datetime
 import json
+from page_title import page_title
 
 
 # page config
 st.set_page_config(layout="wide", initial_sidebar_state="expanded")
+page_title('Create and add new criterion')
 st.markdown("""
     <style>
     button.css-nqowgj.e1ewe7hr3{
@@ -141,6 +142,11 @@ if 'user_defined_facet_number' not in st.session_state:
     st.session_state['facet_info'] = None
     st.session_state['processing_state_json'] = None
     
+# opening Your selection first leaves these unset
+for key, value in {'gpt_processing': False, 'temp_results': [], 'facet_info': None, 'processing_state_json': None}.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
 # load data
 TEST_URL = './final_test_data.csv'
 original_data = load_data(TEST_URL)
@@ -152,49 +158,136 @@ else:
 df = init_data
 
 # UI
-st.subheader('Create and add new criterion')
 require_api_key()
 
-# Check if we need to resume processing
-has_processing_state = load_processing_state()
+PARALLEL_REQUESTS = 4
+MAX_FAILURES = 20  # pause instead of working through every claim when the service is down
 
-# Check if we're in the middle of processing
+def start_criterion():
+    """Start scoring the criterion typed into the form."""
+    name = st.session_state['new_criterion_name'].strip()
+    description = st.session_state['new_criterion_description'].strip()
+    if not name or not description:
+        st.session_state['form_error'] = True
+        return
+    if name in [item['facet_name'] for item in st.session_state['user_defined_facet']]:
+        name = name + "_new"
+    st.session_state['time_series'].append({'GPT_start': datetime.datetime.now().timestamp()})
+    st.session_state['user_defined_prompts'].append({'prompt': description})
+    st.session_state['facet_info'] = {'facet_name': name, 'description': description, 'examples': []}
+    # one slot per claim, so a failed request can never shift the scores of other claims
+    st.session_state['temp_results'] = [None] * len(df)
+    st.session_state['gpt_processing'] = True
+    st.session_state['gpt_paused'] = None
+    save_processing_state()
+
+def pause_processing():
+    st.session_state['gpt_paused'] = 'Paused.'
+
+def resume_processing():
+    st.session_state['gpt_paused'] = None
+
+def end_processing():
+    st.session_state['gpt_processing'] = False
+    st.session_state['gpt_paused'] = None
+    st.session_state['temp_results'] = []
+    st.session_state['facet_info'] = None
+    st.session_state['processing_state_json'] = None
+
+def add_criterion():
+    """Add the finished criterion to the data and to the filters on the Select claims page."""
+    name = st.session_state['facet_info']['facet_name']
+    scores = st.session_state['temp_results']
+    df_copy = df.copy()
+    # 0 marks a claim that could not be scored: it is not filtered in and adds nothing to the ranking
+    df_copy[name] = [0 if score is None else 1 for score in scores]
+    df_copy[name + '_prob'] = [0.0 if score is None else score for score in scores]
+    st.session_state['GPT_filtered_data'] = df_copy
+    st.session_state['user_defined_facet'].append({'facet_name': name})
+    st.session_state['user_defined_facet_number'] += 1
+    st.session_state['time_series'].append({'GPT_end': datetime.datetime.now().timestamp()})
+    st.session_state['criterion_added'] = (name, scores.count(None))
+    end_processing()
+
+def score_claims(progress_bar):
+    """Score every claim that has no score yet. Return a message if some could not be scored."""
+    scores = st.session_state['temp_results']
+    facet_info = st.session_state['facet_info']
+    client, model = get_client(), get_model()
+    texts = list(df['tweet_text'])
+    failures = 0
+
+    def show_progress():
+        done = len(scores) - scores.count(None)
+        progress_bar.progress(done / len(scores), text=f'Scored {done} of {len(scores)} claims')
+
+    show_progress()
+    executor = ThreadPoolExecutor(PARALLEL_REQUESTS)
+    try:
+        futures = {}
+        for i, score in enumerate(scores):
+            if score is None:
+                prompt = Template(facet_info['facet_name'], texts[i], facet_info['description'], facet_info['examples']).prompt()
+                futures[executor.submit(yes_probability, client, model, prompt)] = i
+        for future in as_completed(futures):
+            try:
+                scores[futures[future]] = future.result()
+                save_processing_state()
+            except (AuthenticationError, PermissionDeniedError):
+                return 'The AI service rejected the API key.'
+            except NotFoundError:
+                return f'The AI service has no model called {model}.'
+            except Exception as e:
+                failures += 1
+                if failures >= MAX_FAILURES:
+                    return f'Too many requests failed. Last error: {e}'
+            show_progress()
+    finally:
+        # also runs when the user pauses, cancels or leaves the page
+        executor.shutdown(wait=False, cancel_futures=True)
+    if failures:
+        return f"{failures} claim{'s' if failures != 1 else ''} could not be scored."
+    return None
+
+# Check if we need to resume processing
+load_processing_state()
+
 if st.session_state['gpt_processing']:
-    # Show simple processing status
-    if 'facet_info' in st.session_state and st.session_state['facet_info']:
-        facet_info = st.session_state['facet_info']
-        st.info(f"Creating criterion: **{facet_info['facet_name']}**")
-    
-    # Show progress
-    if 'temp_results' in st.session_state:
-        progress = len(st.session_state['temp_results'])
-        total = len(df)
-        percent_complete = int(progress/total*100)
-        
-        # Simple progress display
-        st.progress(min(1.0, progress/total))
-        st.text(f"Processed {progress} of {total} claims ({percent_complete}%)")
-        
-        # Simple time estimate
-        claims_remaining = total - progress
-        est_seconds = claims_remaining / 2
-        if est_seconds > 60:
-            st.caption(f"Approximately {int(est_seconds/60)} minutes remaining")
+    st.info(f"Creating criterion: **{st.session_state['facet_info']['facet_name']}**")
+    progress_bar = st.empty()
+    controls = st.empty()
+
+    if not st.session_state.get('gpt_paused'):
+        with controls.container(horizontal=True):
+            st.button('Pause', on_click=pause_processing)
+            st.button('Cancel', on_click=end_processing)
+        st.caption('If you leave this page, scoring stops and continues when you come back.')
+        problem = score_claims(progress_bar)
+        if problem is None:
+            add_criterion()
         else:
-            st.caption(f"Less than a minute remaining")
-    
-    # Just a cancel button
-    if st.button("Cancel Processing", type="secondary"):
-        st.session_state['gpt_processing'] = False
-        st.session_state['temp_results'] = []
-        st.session_state['facet_info'] = None
-        st.session_state['processing_state_json'] = None
+            st.session_state['gpt_paused'] = problem
         st.rerun()
-        
-    # Auto-resume processing - no button needed
+
+    # paused by the user or by a problem: keep the scores so far and let the user decide
+    scores = st.session_state['temp_results']
+    done = len(scores) - scores.count(None)
+    progress_bar.progress(done / len(scores), text=f'Scored {done} of {len(scores)} claims')
+    st.warning(st.session_state['gpt_paused'])
+    with controls.container(horizontal=True):
+        st.button('Continue', type='primary', on_click=resume_processing)
+        if done:
+            st.button(f'Finish without the other {scores.count(None)}', on_click=add_criterion)
+        st.button('Cancel', on_click=end_processing)
     
 else:
-    st.info(f'You are going to use ChatGPT to create new criteria to filter claims. Please provide **:red[detailed descriptions of the new criteria]** to ChatGPT so that it helps to preprocess claims that are more likely to match the new criteria.')
+    if 'criterion_added' in st.session_state:
+        added_name, not_scored = st.session_state.pop('criterion_added')
+        st.success(f'Added the new criterion **{added_name}**. Go to the Select claims page to use it.', icon='✅')
+        if not_scored:
+            st.warning(f'{not_scored} claims have no score for it and are shown as "n/a".')
+
+    st.info(f'An AI model will score every claim against your new criterion. Please provide a **:red[detailed description]** so that it can tell which claims match.')
 
     def start_GPT():
         st.session_state['time_series'].append({'GPT_edit_prompt': datetime.datetime.now().timestamp()})
@@ -204,14 +297,13 @@ else:
     with col1:
         facet_name = st.text_input(f'**Criterion name**: what is your new criterion?',
                                         placeholder="propaganda", 
+                                        key='new_criterion_name',
                                         on_change=start_GPT)
         prompts_1 = st.text_area(f'**Descriptions**: how would you describe the new criterion?',
                                         placeholder='Claims are sensationalized or contain hyperbolic language grabbing public attention, thus easily calling people to action.',
                                         height= 160,
+                                        key='new_criterion_description',
                                         on_change=start_GPT)
-
-        criterion_name = facet_name
-        descriptions = prompts_1
                 
     with col3:
         prompt_template = st.selectbox(
@@ -237,171 +329,6 @@ else:
             with st.chat_message("user", avatar = "🧑‍💻"):
                 st.write(f"Fact-checker should immediately fact-check this claim otherwise it might cause distrastous harm to the public.")
 
-    prompts_2 = []
-
-# Processing submission - either from initial submission or resuming
-final_submission = st.button('Confirm and add new criterion', type='primary', disabled=st.session_state['gpt_processing'])
-
-if final_submission or st.session_state['gpt_processing']:
-    # If we're resuming from a saved state
-    if st.session_state['gpt_processing'] and 'facet_info' in st.session_state and st.session_state['facet_info']:
-        facet_name = st.session_state['facet_info']['facet_name']
-        prompts_1 = st.session_state['facet_info']['description']
-        prompts_2 = st.session_state['facet_info'].get('examples', [])
-        
-    # Initial submission checks
-    if (facet_name and (prompts_1 or prompts_2)) or st.session_state['gpt_processing']:
-        try:
-            # Set processing flag and save facet info if starting new
-            if not st.session_state['gpt_processing']:
-                st.session_state['time_series'].append({'GPT_start': datetime.datetime.now().timestamp()})
-                
-                # Check if facet name already exists
-                if facet_name in [items['facet_name'] for items in st.session_state['user_defined_facet']]:
-                    facet_name = facet_name + "_new"
-                
-                # Initialize processing state
-                st.session_state['gpt_processing'] = True
-                st.session_state['temp_results'] = []
-                st.session_state['facet_info'] = {
-                    'facet_name': facet_name,
-                    'description': prompts_1,
-                    'examples': prompts_2
-                }
-                
-                # Record user input in session state
-                st.session_state['user_defined_facet_number'] += 1
-                t = st.session_state['user_defined_facet_number']
-                t_facet = {'facet_name': facet_name}
-                st.session_state['user_defined_facet'].append(t_facet)
-                
-                if prompts_1:
-                    st.session_state['user_defined_prompts'].append({'prompt': prompts_1})
-                if prompts_2:
-                    st.session_state['user_defined_prompts'].append({'prompt': prompts_2})
-                
-                # Save state for persistence
-                save_processing_state()
-                
-                # Show initial message
-                message = st.warning("The GPT is processing your texts. Don't leave this page otherwise the data will be lost.")
-            else:
-                # Resuming processing
-                message = st.warning("Resuming processing. Please wait...")
-            
-            # Set up visual elements for processing
-            st.markdown("### Processing Claims")
-            
-            # Simple progress tracking
-            progress_bar = st.progress(0)
-            status_text = st.empty()
-            
-            # Add stop button
-            stop_col1, stop_col2 = st.columns([3, 1])
-            with stop_col1:
-                stop_button = st.button("Stop Processing", type="secondary")
-                if stop_button:
-                    raise InterruptedError("Processing stopped by user")
-            
-            # Get starting position - continue from where we left off
-            start_idx = len(st.session_state['temp_results'])
-            if start_idx > 0:
-                status_text.text(f"Resuming from claim {start_idx+1}...")
-                time.sleep(1)  # Give user time to read the message
-                GPT_response_list = st.session_state['temp_results'].copy()
-            else:
-                GPT_response_list = []
-            
-            # Process claims in batches
-            batch_size = 50  # Process in batches of 50
-            
-            for i in range(start_idx, len(df), batch_size):
-                batch_end = min(i + batch_size, len(df))
-                status_text.text(f"Processing claims {i+1} to {batch_end} of {len(df)}...")
-                
-                batch = df['tweet_text'][i:batch_end]
-                batch_responses = []
-                
-                for j, text in enumerate(batch):
-                    # Update progress more frequently
-                    if j % 5 == 0 or j == len(batch) - 1:
-                        new_percent = min(1.0, (i + j) / len(df))
-                        progress_bar.progress(new_percent)
-                    
-                    try:
-                        prompt = Template(facet_name, text, prompts_1, prompts_2)
-                        GPT_response = GPT(prompt.prompt())
-                        response = GPT_response.generate_1()
-                        batch_responses.append(response)
-                        
-                        # Save progress after each item
-                        st.session_state['temp_results'].append(response)
-                        save_processing_state()
-                    except Exception as e:
-                        st.error(f"Error on claim {i+j+1}: {str(e)}")
-                        # Save even on error so we can retry
-                        save_processing_state()
-                        time.sleep(1)
-                        continue
-                
-                GPT_response_list.extend(batch_responses)
-                
-                # Update progress after each batch
-                new_percent = min(1.0, batch_end / len(df))
-                progress_bar.progress(new_percent)
-                
-                # Save batch results
-                save_processing_state()
-                
-                # Small delay between batches
-                if batch_end < len(df):
-                    time.sleep(0.2)
-            
-            # Processing complete - create a copy of the dataframe with the new columns
-            df_copy = df.copy()
-            
-            # Add new columns for the facet
-            new_facet_answer = [item[0] for item in GPT_response_list]
-            new_facet_prob = [item[1] for item in GPT_response_list]
-            
-            # Make sure the lists are the right length
-            if len(new_facet_answer) < len(df_copy):
-                padding_needed = len(df_copy) - len(new_facet_answer)
-                st.warning(f"Adding {padding_needed} default values to complete the dataset")
-                new_facet_answer.extend([1] * padding_needed)
-                new_facet_prob.extend([0.5] * padding_needed)
-            
-            # Add the new columns to the dataframe
-            df_copy[facet_name] = new_facet_answer
-            df_copy[facet_name + '_prob'] = new_facet_prob
-            
-            # Processing complete - update UI
-            progress_bar.empty()
-            status_text.empty()
-            
-            # Show success message
-            st.success(f"✅ Successfully added the new criterion: {facet_name}")
-            st.info("The new criterion has been added to your filtering options. Go back to the Select Claims page to use it.")
-            
-            # Update the filtered data in session state
-            st.session_state['GPT_filtered_data'] = df_copy
-            
-            # Clear processing state
-            st.session_state['gpt_processing'] = False
-            st.session_state['temp_results'] = []
-            st.session_state['facet_info'] = None
-            st.session_state['processing_state_json'] = None
-            
-            # Record end time
-            st.session_state['time_series'].append({'GPT_end': datetime.datetime.now().timestamp()})
-            
-        except Exception as e:
-            # If there's an error, keep temporary results for resuming
-            st.error(f"Processing error: {str(e)}")
-            st.info("Your progress has been saved. You can resume processing by returning to this page.")
-            
-            # Make sure we save the state on error
-            save_processing_state()
-            
-    else:
-        st.error('Please complete both the name and prompt for your new criterion. The prompt could be either the description or an example.', icon="👻")
+    st.button('Confirm and add new criterion', type='primary', on_click=start_criterion)
+    if st.session_state.pop('form_error', False):
+        st.error('Please complete both the name and the description of your new criterion.', icon="👻")

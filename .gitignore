@@ -1,13 +1,22 @@
+# Secrets (.streamlit/ holds secrets.toml with the API keys)
 .env
+.env.*
+!.env.example
+.streamlit/
 secrets.toml
 
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local tools and system files
+.claude/
+.DS_Store
+
+# Research data kept out of the repository
 final_test_data_with_topics.csv
 simulated_data.csv
-user_test_data_cleaned_low.csv
 user_test_data_cleaned.csv
-
-__pycache__/
-**/__pycache__/
-
-.DS_Store
-.streamlit/
+user_test_data_cleaned_low.csv

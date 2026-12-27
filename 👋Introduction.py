@@ -3,10 +3,12 @@ import pandas as pd
 import numpy as np
 import plotly.figure_factory as ff
 import datetime
-from prompt_template import Template, GPT, get_api_key
+from prompt_template import Template, get_api_key, get_client, get_model, yes_probability
+from page_title import page_title
 
 # Set page configuration
 st.set_page_config(layout="wide", page_title="Claim Prioritization Prototype")
+page_title('Claim Prioritization Prototype')
 
 # Initialize session state variables if they don't exist
 if 'user_defined_facet_number' not in st.session_state:
@@ -120,12 +122,11 @@ def draw_graph(data, name, prob):
         fig.add_vrect(x0=st.session_state[name + '_slider'][0]*10, x1=st.session_state[name + '_slider'][1]*10 + 0.06,fillcolor="rgba(255, 75, 75, 0.35)", opacity=0.5,layer="below", line_width=1.5, line_color="rgba(255, 75, 75, 0.7)")
     else:
         fig.add_vrect(x0=0.00, x1=10.10,fillcolor="rgba(255, 75, 75, 0.35)", opacity=0.5,layer="below", line_width=1.5, line_color="rgba(255, 75, 75, 0.7)")
-    graph = st.plotly_chart(fig, theme='streamlit', config={'staticPlot': True}, use_container_width=True)
+    graph = st.plotly_chart(fig, theme='streamlit', config={'staticPlot': True}, width='stretch')
     return graph
 
-# Title and introduction
-st.title('Claim Selection Prototype')
-st.markdown('👋 Hello! Welcome to the Claim Selection Prototype.')
+# Introduction
+st.markdown('👋 Hello! Welcome to the Claim Prioritization Prototype.')
 
 st.markdown('''
 We are the [Artificial Intelligence and Human-Centered Computing Group](https://ai.ischool.utexas.edu/) 
@@ -195,7 +196,7 @@ st.markdown('---')
 st.markdown('### 3. User-customized Criteria')
 st.markdown('''
 This feature lets you create your own personalized criteria beyond the default options. 
-By describing what your new criterion means, an AI model (GPT) will analyze all claims 
+By describing what your new criterion means, an AI model will analyze all claims 
 and add your custom criterion as a new facet for ranking and filtering.
 ''')
 
@@ -214,19 +215,21 @@ with col1:
     
     test_submitted = st.button('Process with AI', disabled=not get_api_key())
     if not get_api_key():
-        st.caption('Unavailable: no OpenAI API key is configured for this site.')
+        st.caption('Unavailable: no TACC API key is configured for this site.')
     
     if test_submitted:
         if test_prompt:
             with st.spinner('Processing with AI...'):
                 prompt_testing = Template('propaganda', test_claim, test_prompt, [])
-                test_response = GPT(prompt_testing.prompt())
-                result = test_response.generate_1()
-                
-                if result[0] == 0:
-                    st.success(f'AI predicts this claim is **not propaganda** with {result[1]:.2f} confidence.')
+                try:
+                    yes_prob = yes_probability(get_client(), get_model(), prompt_testing.prompt())
+                except Exception as e:
+                    st.error(f'The AI service could not score this claim: {e}')
                 else:
-                    st.info(f'AI predicts this claim **is propaganda** with {result[1]:.2f} confidence.')
+                    if yes_prob < 0.5:
+                        st.success(f'AI predicts this claim is **not propaganda** with {1 - yes_prob:.2f} confidence.')
+                    else:
+                        st.info(f'AI predicts this claim **is propaganda** with {yes_prob:.2f} confidence.')
         else:
             st.warning('Please describe the criterion in the text box above.')
 

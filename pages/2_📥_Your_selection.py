@@ -3,8 +3,10 @@ import pandas as pd
 import numpy as np
 import json
 import datetime
+from page_title import page_title
 
 st.set_page_config(layout="wide")
+page_title('Your selection')
 
 if 'user_defined_facet_number' not in st.session_state:
     st.session_state['logger'] = []
