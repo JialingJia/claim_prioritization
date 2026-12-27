@@ -1,6 +1,10 @@
+# CPU-only PyTorch: the default Linux build adds gigabytes of GPU packages
+--extra-index-url https://download.pytorch.org/whl/cpu
 streamlit>=1.69.0,<1.70
 pandas>=1.5.0,<4
 numpy>=1.26.0
+# client for TACC's LiteLLM service, which uses the OpenAI API format
+openai>=1.3.0
 sentence-transformers>=2.2.2
 joblib>=1.2.0
 plotly>=5.15.0,<7
