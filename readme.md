@@ -2,7 +2,13 @@
 
 A tool for fact-checkers and journalists to efficiently identify and prioritize checkworthy social media claims using AI-powered criteria. 
 
-To appear at CSCW2025: Liu, H., Gwizdka, J., & Lease, M. (2024). Exploring multidimensional checkworthiness: Designing AI-assisted claim prioritization for human fact-checkers. In arXiv [cs.HC]. arXiv. http://arxiv.org/abs/2412.08185
+**Try it live: [ut-claim-prioritization.streamlit.app](https://ut-claim-prioritization.streamlit.app/)**
+
+This prototype accompanies our CSCW 2025 paper:
+
+> Houjiang Liu, Jacek Gwizdka, and Matthew Lease. 2025. Exploring Multidimensional Checkworthiness: Designing AI-assisted Claim Prioritization for Human Fact-checkers. *Proceedings of the ACM on Human-Computer Interaction* 9, 7 (October 2025), 1–49. https://doi.org/10.1145/3757473
+
+A preprint is available on [arXiv](https://arxiv.org/abs/2412.08185).
 
 ![Claim Prioritization Tool](claim_prioritization_UI.jpg)
 
@@ -26,29 +32,53 @@ pip install -r requirements.txt
 streamlit run 👋Introduction.py
 ```
 
-To use custom criteria, store your key for TACC's LiteLLM service in `.streamlit/secrets.toml` (git-ignored). Everything else works without a key.
+## AI model for custom criteria (optional)
+
+Ranking, filtering, search, and the built-in criteria work without an API key. Only custom criteria need an AI model, and you don't need a TACC account: you can use any service that meets the requirements below.
+
+Create `.streamlit/secrets.toml` (git-ignored) with your service's details:
 
 ```toml
 LITELLM_API_KEY = "your-key"
+LITELLM_BASE_URL = "https://your-provider.example/v1"
+LITELLM_MODEL = "model-name"
 ```
 
-Two optional lines change the defaults. The model must return token probabilities (`logprobs`), and scores from different models are not comparable.
+The settings are named after LiteLLM, but they work with any compatible service. **Set all three unless you use TACC**, because the app otherwise sends requests to TACC.
 
-```toml
-LITELLM_MODEL = "DeepSeek-V3.2"
-LITELLM_BASE_URL = "https://ai.tejas.tacc.utexas.edu/v1"
+| Service | `LITELLM_BASE_URL` |
+| --- | --- |
+| Your own [vLLM](https://docs.vllm.ai/) server | `http://localhost:8000/v1` (any text works as the key unless you set one) |
+| TACC (UT Austin; the default) | Not needed. The default model is `DeepSeek-V3.2`. |
+
+We have tested the app only with TACC. The other services document the features it needs, but support varies by model.
+
+### Choosing a model
+
+The app scores each claim by how likely the model is to answer "yes", so the model must:
+
+- be available through an OpenAI-compatible chat completions API
+- return token probabilities (`logprobs` with `top_logprobs` of 5)
+- answer directly, without writing out its reasoning first
+
+Many reasoning models don't meet these requirements. To check yours, run this from the project folder. It should print a number between 0 and 1:
+
+```bash
+python -c "import prompt_template as p; print(p.yes_probability(p.get_client(), p.get_model(), 'Is the sky blue?'))"
 ```
 
-## Deploying the live site
+Each custom criterion sends one request per claim (522 with the included data), and your provider may charge for them. Scores from different models are not comparable.
 
-The app runs on [Streamlit Community Cloud](https://share.streamlit.io):
+## Deployment
+
+The [live app](https://ut-claim-prioritization.streamlit.app/) runs on [Streamlit Community Cloud](https://share.streamlit.io) and updates automatically when `main` changes. To deploy your own copy:
 
 1. Sign in with GitHub and choose **Create app**.
-2. Select this repository, the `main` branch, and `👋Introduction.py` as the main file.
-3. Under **Advanced settings**, choose Python 3.12. To enable custom criteria, paste the `LITELLM_API_KEY` line above into **Secrets**.
-4. Choose **Deploy**. Later pushes to `main` redeploy the site automatically.
+2. Select your fork of this repository, the `main` branch, and `👋Introduction.py` as the main file.
+3. Under **Advanced settings**, choose Python 3.12. To enable custom criteria, paste [the settings above](#ai-model-for-custom-criteria-optional) into **Secrets**. A model running on your own computer (`localhost`) won't be reachable from there.
+4. Choose **Deploy**.
 
-Each custom criterion sends about 520 requests to TACC on your key, and anyone with the link can create one. Check that your TACC allocation allows a public site.
+Anyone who can open your app can create custom criteria using your key. For a public app, use a separate key with a spending limit, or leave the key out.
 
 ## Features
 
@@ -82,17 +112,20 @@ Select and save claims of interest for further investigation.
 
 ## Citation
 
-```
-@ARTICLE{Houjiang2024-sm,
-  title         = "Exploring Multidimensional Checkworthiness: Designing
-                   {AI}-assisted Claim Prioritization for Human Fact-checkers",
-  author        = "Liu, Houjiang and Gwizdka, Jacek and Lease, Matthew",
-  journal       = "arXiv [cs.HC]",
-  month         =  dec,
-  year          =  2024,
-  archivePrefix = "arXiv",
-  primaryClass  = "cs.HC",
-  arxivid        = "2412.08185",
-  note          = "To appear at CSCW 2025"
+If you use this prototype in your research, please cite:
+
+```bibtex
+@article{liu2025checkworthiness,
+  title     = {Exploring Multidimensional Checkworthiness: Designing {AI}-assisted Claim Prioritization for Human Fact-checkers},
+  author    = {Liu, Houjiang and Gwizdka, Jacek and Lease, Matthew},
+  journal   = {Proceedings of the ACM on Human-Computer Interaction},
+  volume    = {9},
+  number    = {7},
+  pages     = {1--49},
+  year      = {2025},
+  month     = oct,
+  publisher = {Association for Computing Machinery},
+  doi       = {10.1145/3757473},
+  url       = {https://doi.org/10.1145/3757473}
 }
 ```
