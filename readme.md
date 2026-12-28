@@ -1,6 +1,4 @@
-<img src="logo.svg" alt="Claim Prioritization Prototype logo" width="96">
-
-# Claim Prioritization Prototype
+# <img src="logo.svg" alt="" width="36" align="absmiddle"> Claim Prioritization Prototype
 
 A tool for fact-checkers and journalists to efficiently identify and prioritize checkworthy social media claims using AI-powered criteria. 
 
