@@ -1,3 +1,5 @@
+<img src="logo.svg" alt="Claim Prioritization Prototype logo" width="96">
+
 # Claim Prioritization Prototype
 
 A tool for fact-checkers and journalists to efficiently identify and prioritize checkworthy social media claims using AI-powered criteria. 
@@ -16,7 +18,7 @@ A preprint is available on [arXiv](https://arxiv.org/abs/2412.08185).
 
 This application was developed by [the AI and Human-Centered Computing Group](https://ai.ischool.utexas.edu/) at the University of Texas at Austin. It explores how fact-checkers and journalists can use different claim criteria to prioritize checkworthy content for fact-checking.
 
-The prototype uses three AI models to analyze, rank, and filter hundreds or thousands of social media claims based on various criteria, including verifiability, potential falsehood, public interest, and potential for harm.
+The prototype uses three models to analyze, rank, and filter hundreds or thousands of social media claims based on various criteria, including verifiability, potential falsehood, public interest, and potential for harm.
 
 ## Quick Start
 
@@ -44,10 +46,12 @@ LITELLM_BASE_URL = "https://your-provider.example/v1"
 LITELLM_MODEL = "model-name"
 ```
 
-The settings are named after LiteLLM, but they work with any compatible service. **Set all three unless you use TACC**, because the app otherwise sends requests to TACC.
+The current setting uses LiteLLM, but it works with any compatible service. **Set all three unless you use TACC**. The current app otherwise sends requests to TACC.
 
 | Service | `LITELLM_BASE_URL` |
 | --- | --- |
+| [Together AI](https://docs.together.ai/docs/logprobs) | `https://api.together.ai/v1` |
+| [Fireworks AI](https://docs.fireworks.ai/tools-sdks/openai-compatibility) | `https://api.fireworks.ai/inference/v1` |
 | Your own [vLLM](https://docs.vllm.ai/) server | `http://localhost:8000/v1` (any text works as the key unless you set one) |
 | TACC (UT Austin; the default) | Not needed. The default model is `DeepSeek-V3.2`. |
 
